@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "vesuvian_bench",
+  "version": "1.0.0",
+  "name": "Vesuvian benchmark harness",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.vesuvian.bench.Bench"] },
+  "mixins": ["vesuvian_bench.mixins.json"],
+  "depends": { "minecraft": "1.21.11", "fabric-api": "*" }
+}

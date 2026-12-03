@@ -1,0 +1,143 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+}
+
+loom {
+	accessWidenerPath = file('src/main/resources/vesuvian.accesswidener')
+	runs {
+		client {
+			// Validation layers are on in dev runs only.
+			vmArg '-Dvesuvian.validation=true'
+			vmArg '-Xmx4G'
+			vmArg '--enable-native-access=ALL-UNNAMED'
+			if (project.hasProperty('vesuvianArgs')) vmArgs(project.property('vesuvianArgs').toString().split(' '))
+		}
+	}
+}
+
+def lwjglNatives = ['natives-windows', 'natives-linux', 'natives-macos', 'natives-macos-arm64']
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+
+	['lwjgl-vulkan', 'lwjgl-vma', 'lwjgl-shaderc'].each { m ->
+		implementation include("org.lwjgl:${m}:${lwjgl_version}") { transitive = false }
+	}
+	['lwjgl-vma', 'lwjgl-shaderc'].each { m ->
+		lwjglNatives.each { n ->
+			runtimeOnly include("org.lwjgl:${m}:${lwjgl_version}:${n}") { transitive = false }
+		}
+	}
+}
+
+def debugEdition = project.findProperty('edition') == 'debug'
+if (debugEdition) version = "${version}-debug"
+def editionDir = layout.buildDirectory.dir('generated/edition').get().asFile
+tasks.register('editionFlag') {
+	inputs.property 'debug', debugEdition
+	outputs.dir editionDir
+	doLast {
+		project.delete(editionDir)
+		editionDir.mkdirs()
+		if (debugEdition) new File(editionDir, 'vesuvian-debug').text = 'debug'
+	}
+}
+sourceSets.main.resources.srcDir(tasks.named('editionFlag'))
+
+processResources {
+	inputs.property 'version', project.version
+	filesMatching('fabric.mod.json') { expand version: project.version }
+	from('licenses') { into 'META-INF/licenses' }
+	from('THIRD_PARTY_NOTICES.md') { into 'META-INF' }
+}
+
+// Precompile GLSL -> SPIR-V
+def glslc = System.getenv('VULKAN_SDK') ? "${System.getenv('VULKAN_SDK')}/Bin/glslc" :
+		(file('C:/VulkanSDK').exists() ? file('C:/VulkanSDK').listFiles().findAll { it.isDirectory() }.sort { it.name }.last().path + '/Bin/glslc.exe' : 'glslc')
+tasks.register('compileShaders') {
+	def srcDir = file('src/main/shaders')
+	def outDir = layout.buildDirectory.dir('generated/spirv').get().asFile
+	inputs.dir srcDir
+	outputs.dir outDir
+	doLast {
+		srcDir.eachFileRecurse { f ->
+			if (!(f.name ==~ /.*\.(vert|frag|comp|task|mesh)/)) return
+			def rel = srcDir.toPath().relativize(f.toPath()).toString().replace(File.separator, '/')
+			def out = new File(outDir, "assets/vesuvian/spirv/${rel}.spv")
+			out.parentFile.mkdirs()
+			def p = new ProcessBuilder(glslc, '--target-env=vulkan1.3', '-O', '-I', srcDir.path, f.path, '-o', out.path).redirectErrorStream(true).start()
+			def log = p.inputStream.text
+			if (p.waitFor() != 0) throw new GradleException("glslc failed for ${rel}:\n${log}")
+		}
+	}
+}
+sourceSets.main.resources.srcDir(tasks.named('compileShaders'))
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 21
+	options.encoding = 'UTF-8'
+}
+java {
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+}
+
+// Launches the release folder (Vesuvian/mods) the way a launcher does: remapped jars, no dev environment.
+def benchWorld = { File runDir ->
+	def saves = new File(runDir, 'saves')
+	project.delete(new File(saves, 'benchworld'))
+	project.copy { from 'bench/world-template/benchworld'; into new File(saves, 'benchworld') }
+	project.copy { from 'bench/run-vesuvian/options.txt'; into runDir }
+	if (project.hasProperty('benchPack')) project.copy { from "bench/packs/${project.property('benchPack')}"; into new File(runDir, 'shaderpacks') }
+}
+
+tasks.register('irisClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	mods.setFrom(files('bench/libs/sodium.jar', 'bench/libs/iris.jar'), fileTree('Vesuvian/mods') { include 'fabric-api*.jar' })
+	mods.from(project(':bench').tasks.named('remapJar'))
+	runDir = file('run-iris')
+	jvmArgs.addAll("-Xmx${project.findProperty('heap') ?: '6G'}", '-Dbench.renderer=iris', "-Dbench.mode=${project.findProperty('benchMode') ?: ''}",
+			"-Dbench.out=${projectDir}/bench-results", "-Dbench.pack=${project.findProperty('benchPack') ?: ''}")
+	programArgs.addAll('--width', '1600', '--height', '900')
+	doFirst {
+		benchWorld(file('run-iris'))
+		def cfg = file('run-iris/config/iris.properties')
+		cfg.parentFile.mkdirs()
+		cfg.text = "enableShaders=${project.hasProperty('benchPack')}\nshaderPack=${project.findProperty('benchPack') ?: ''}\ndisableUpdateMessage=true\nmaxShadowRenderDistance=32\n"
+	}
+}
+
+tasks.register('vesuvianClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	mods.setFrom(tasks.named('remapJar'), fileTree('Vesuvian/mods') { include 'fabric-api*.jar' })
+	mods.from(project(':bench').tasks.named('remapJar'))
+	runDir = file('run-prod')
+	jvmArgs.addAll("-Xmx${project.findProperty('heap') ?: '6G'}", '-Dbench.renderer=vesuvian', "-Dbench.mode=${project.findProperty('benchMode') ?: ''}",
+			"-Dbench.out=${projectDir}/bench-results", "-Dbench.pack=${project.findProperty('benchPack') ?: ''}")
+	if (project.hasProperty('validate')) jvmArgs.add('-Dvesuvian.validation=true')
+	if (project.hasProperty('vargs')) jvmArgs.addAll(project.property('vargs').toString().split(' '))
+	programArgs.addAll('--width', '1600', '--height', '900')
+	doFirst {
+		benchWorld(file('run-prod'))
+		project.delete('run-prod/config/vesuvian.json')
+	}
+}
+
+tasks.register('prodClient', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+	mods.setFrom(fileTree('Vesuvian/mods') { include '*.jar' })
+	if (project.hasProperty('benchMode')) mods.from(project(':bench').tasks.named('remapJar'))
+	runDir = file('run-prod')
+	jvmArgs.addAll("-Xmx${project.findProperty('heap') ?: '6G'}", '-Dbench.renderer=vesuvian', "-Dbench.mode=${project.findProperty('benchMode') ?: ''}", "-Dbench.out=${projectDir}/bench-results/prod")
+	if (project.hasProperty('validate')) jvmArgs.add('-Dvesuvian.validation=true')
+	if (project.hasProperty('java21')) javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+	programArgs.addAll('--width', '1600', '--height', '900')
+}
+
+tasks.register('packCheck', JavaExec) {
+	dependsOn 'classes'
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'dev.vesuvian.shaderpack.PackCheck'
+	args = [project.findProperty('packs') ?: "${projectDir}/bench/packs", "${buildDir}/packcheck"] + (project.hasProperty('settings') ? ['settings'] : [])
+	jvmArgs '--enable-native-access=ALL-UNNAMED'
+}

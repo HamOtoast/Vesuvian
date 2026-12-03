@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "dev.vesuvian.bench.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": ["FrameMixin", "FocusMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

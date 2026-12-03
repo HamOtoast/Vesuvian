@@ -1,0 +1,59 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap'
+}
+
+// The benchmark harness: no dependency on Vesuvian, so every renderer runs identical code.
+// ./gradlew :bench:runVanilla | :bench:runSodium | :bench:runVesuvian  -PbenchMode=perf|shots|prep
+base { archivesName = 'vesuvian-bench' }
+
+// "vesuvian", "sodium" or "vanilla", from the task being run.
+def target = gradle.startParameter.taskNames.any { it.contains('runSodium') } ? 'sodium' :
+		gradle.startParameter.taskNames.any { it.contains('runVulkanmod') } ? 'vulkanmod' :
+		gradle.startParameter.taskNames.any { it.contains('runVesuvian') } ? 'vesuvian' : 'vanilla'
+
+loom {
+	runs {
+		['vanilla', 'sodium', 'vesuvian', 'vulkanmod'].each { n ->
+			create(n) {
+				client()
+				ideConfigGenerated(false)
+				runDir "run-${n}"
+				vmArg '-Xmx6G'
+				vmArg '--enable-native-access=ALL-UNNAMED'
+				vmArg "-Dbench.renderer=${n}"
+				vmArg "-Dbench.mode=${project.findProperty('benchMode') ?: 'perf'}"
+				vmArg "-Dbench.out=${rootProject.projectDir}/bench-results"
+				if (project.hasProperty('benchArgs')) vmArgs(project.property('benchArgs').toString().split(' '))
+				programArgs '--width', '1600', '--height', '900'
+			}
+		}
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${loader_version}"
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+	if (target == 'sodium') modLocalRuntime files('libs/sodium.jar')
+	if (target == 'vulkanmod') {
+		modLocalRuntime files('libs/vulkanmod/vulkanmod.jar')
+		// Bundled inside its jar; the dev environment doesn't unpack them.
+		['lwjgl-vulkan', 'lwjgl-vma', 'lwjgl-shaderc'].each { m -> localRuntime("org.lwjgl:${m}:${lwjgl_version}") { transitive = false } }
+		['lwjgl-vma', 'lwjgl-shaderc'].each { m -> localRuntime("org.lwjgl:${m}:${lwjgl_version}:natives-windows") { transitive = false } }
+	}
+	if (target == 'vesuvian') {
+		localRuntime project(path: ':', configuration: 'namedElements')
+		['lwjgl-vulkan', 'lwjgl-vma', 'lwjgl-shaderc'].each { m -> localRuntime("org.lwjgl:${m}:${lwjgl_version}") { transitive = false } }
+		['lwjgl-vma', 'lwjgl-shaderc'].each { m -> localRuntime("org.lwjgl:${m}:${lwjgl_version}:natives-windows") { transitive = false } }
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 21
+	options.encoding = 'UTF-8'
+}
+java {
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+}

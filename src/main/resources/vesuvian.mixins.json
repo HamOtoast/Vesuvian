@@ -1,0 +1,41 @@
+{
+  "required": true,
+  "package": "dev.vesuvian.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "AnimationStateMixin",
+    "BlockEntityRenderDispatcherMixin",
+    "BufferBuilderMixin",
+    "BufferSourceMixin",
+    "ChunkSectionsToRenderMixin",
+    "ClientLevelMixin",
+    "CubeMixin",
+    "EntityMixin",
+    "EntityRenderDispatcherMixin",
+    "EntityRenderStateMixin",
+    "FeatureRenderDispatcherMixin",
+    "GameRendererMixin",
+    "GuiAccessor",
+    "GuiMixin",
+    "GuiRendererMixin",
+    "LevelRendererAccessor",
+    "LevelRendererMixin",
+    "LevelRendererSubmitMixin",
+    "MappableRingBufferMixin",
+    "ModelFeatureRendererMixin",
+    "ModelPartMixin",
+    "PoseMixin",
+    "RenderSectionMixin",
+    "RenderSystemMixin",
+    "SectionRenderDispatcherMixin",
+    "SpriteContentsMixin",
+    "SpriteCoordinateExpanderAccessor",
+    "TextureAtlasMixin",
+    "VertexFormatMixin",
+    "VideoSettingsScreenMixin",
+    "WindowMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,17 @@
+.gradle/
+build/
+run/
+*.hprof
+bench/libs/
+bench/run-*/
+bench/build/
+bench/world-template/
+/bench/packs/
+/bench-results/
+/exports/
+/Vesuvian/
+/Vesuvian-mods.zip
+/logs/
+/run-iris/
+/run-prod/
+*.log

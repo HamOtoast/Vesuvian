@@ -1,0 +1,169 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "terrain_common.glsl"
+layout(local_size_x = 64) in;
+
+struct Draw { uint indexCount, instanceCount, firstIndex; int vertexOffset; uint firstInstance; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) writeonly buffer Draws { Draw d[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer Counts { uint c[]; };
+layout(buffer_reference, scalar, buffer_reference_align = 4) buffer Visible { uint v[]; };
+
+layout(push_constant) uniform Push {
+    Frame frame;
+    Draws solid;
+    Draws cutout;
+    Counts counts;
+    Visible visible;
+    Words order;
+    uint mode;
+    uint capacity;
+} pc;
+layout(set = 0, binding = 0) uniform sampler2D pyramid;
+
+bool project(Section s, out vec2 lo, out vec2 hi, out float depth, out bool nearSafe) {
+    Frame f = pc.frame;
+    mat4 m = f.projection.ProjMat * f.modelView;
+    vec3 base = vec3(s.origin - f.globals.CameraBlockPos) + f.globals.CameraOffset;
+    uint outside = 0x3Fu;
+    lo = vec2(1e30);
+    hi = vec2(-1e30);
+    depth = 1e30;
+    nearSafe = true;
+    for (int i = 0; i < 8; ++i) {
+        vec3 p = base + mix(s.boundsMin, s.boundsMax, vec3(i & 1, (i >> 1) & 1, i >> 2));
+        vec4 c = m * vec4(p, 1.0);
+        uint o = 0u;
+        if (c.x < -c.w) o |= 1u;
+        if (c.x > c.w) o |= 2u;
+        if (c.y < -c.w) o |= 4u;
+        if (c.y > c.w) o |= 8u;
+        if (c.z < -c.w) o |= 16u;
+        if (c.z > c.w) o |= 32u;
+        outside &= o;
+        if (c.w <= 0.0 || c.z < -c.w) {
+            nearSafe = false;
+        } else {
+            vec3 n = c.xyz / c.w;
+            lo = min(lo, n.xy);
+            hi = max(hi, n.xy);
+            depth = min(depth, n.z * 0.5 + 0.5);
+        }
+    }
+    return outside == 0u;
+}
+
+bool occluded(vec2 lo, vec2 hi, float depth) {
+    Frame f = pc.frame;
+    vec2 a = clamp(lo * 0.5 + 0.5, 0.0, 1.0) * f.depthSize;
+    vec2 b = clamp(hi * 0.5 + 0.5, 0.0, 1.0) * f.depthSize;
+    float extent = max(max(b.x - a.x, b.y - a.y), 1.0);
+    int level = clamp(int(ceil(log2(extent))) - 1, 0, int(f.pyramidLevels) - 1);
+    ivec2 limit = textureSize(pyramid, level) - 1;
+    ivec2 p = min(ivec2(a) >> (level + 1), limit);
+    ivec2 q = min(ivec2(b) >> (level + 1), limit);
+    float far = max(max(texelFetch(pyramid, p, level).r, texelFetch(pyramid, q, level).r),
+                    max(texelFetch(pyramid, ivec2(p.x, q.y), level).r, texelFetch(pyramid, ivec2(q.x, p.y), level).r));
+    return depth > far;
+}
+
+uint facingMask(Section s) {
+    if (pc.frame.cutFaces == 0u) return 0x7Fu;
+    vec3 cam = vec3(pc.frame.globals.CameraBlockPos - s.origin) - pc.frame.globals.CameraOffset;
+    uint m = 0x40u;
+    if (cam.y < s.boundsMax.y) m |= 1u;
+    if (cam.y > s.boundsMin.y) m |= 2u;
+    if (cam.z < s.boundsMax.z) m |= 4u;
+    if (cam.z > s.boundsMin.z) m |= 8u;
+    if (cam.x < s.boundsMax.x) m |= 16u;
+    if (cam.x > s.boundsMin.x) m |= 32u;
+    return m;
+}
+
+void emitLayer(Section s, uint slot, uint mask, uint layer, uint first) {
+    uint start = first, run = 0u;
+    for (uint b = 0u; b <= 7u; ++b) {
+        uint n = b < 7u ? s.quads[layer * 7u + b] : 0u;
+        bool on = b < 7u && (mask & (1u << b)) != 0u;
+        if (on) {
+            run += n;
+        } else {
+            if (run > 0u && (n > 0u || b == 7u)) {
+                uint at = atomicAdd(pc.counts.c[layer], 1u);
+                if (at < pc.capacity) {
+                    Draw d = Draw(run * 6u, 1u, 0u, int(start * 4u), slot);
+                    if (layer == 0u) pc.solid.d[at] = d;
+                    else pc.cutout.d[at] = d;
+                }
+                start += run;
+                run = 0u;
+            }
+            start += run == 0u ? n : 0u;
+        }
+    }
+}
+
+void main() {
+    Frame f = pc.frame;
+    uint i = gl_GlobalInvocationID.x;
+    vec2 lo, hi;
+    float depth;
+    bool nearSafe;
+
+    if (pc.mode == 2u) {
+        if (i >= f.translucentCount) return;
+        uint slot = pc.order.w[i];
+        Section s = f.sections.s[slot];
+        uint on = 0u;
+        if ((s.flags & 1u) != 0u && project(s, lo, hi, depth, nearSafe)) {
+            on = f.occlusion == 0u || pc.visible.v[slot] != 0u ? 1u : 0u;
+        }
+        uint opaque = 0u;
+        for (uint b = 0u; b < 14u; ++b) opaque += s.quads[b];
+        uint first = s.firstVertex + opaque * 4u;
+        pc.solid.d[i] = Draw(s.translucentQuads * 6u, on, s.translucentFirstIndex, int(first), slot);
+        pc.cutout.d[i] = Draw(s.tripwireQuads * 6u, on, 0u, int(first + s.translucentQuads * 4u), slot);
+        return;
+    }
+
+    if (pc.mode == 3u) {
+        if (i >= f.sectionCount) return;
+        i = pc.order.w[i];
+        Section s = f.sections.s[i];
+        if ((s.flags & 1u) == 0u || !project(s, lo, hi, depth, nearSafe)) return;
+        uint quad = s.firstVertex / 4u;
+        uint solidQuads = 0u, opaque = 0u;
+        for (uint b = 0u; b < 7u; ++b) solidQuads += s.quads[b];
+        for (uint b = 0u; b < 14u; ++b) opaque += s.quads[b];
+        emitLayer(s, i, 0x7Fu, 0u, quad);
+        emitLayer(s, i, 0x7Fu, 1u, quad + solidQuads);
+        if (s.translucentQuads > 0u) {
+            uint at = atomicAdd(pc.counts.c[2], 1u);
+            if (at < pc.capacity) pc.solid.d[pc.capacity + at] = Draw(s.translucentQuads * 6u, 1u, s.translucentFirstIndex, int(s.firstVertex + opaque * 4u), i);
+        }
+        return;
+    }
+
+    if (i >= f.sectionCount) return;
+    i = pc.order.w[i];
+    Section s = f.sections.s[i];
+    if ((s.flags & 1u) == 0u) return;
+    bool seen = project(s, lo, hi, depth, nearSafe);
+    bool before = pc.visible.v[i] != 0u;
+    bool draw;
+    if (pc.mode == 0u) {
+        draw = seen && (f.occlusion == 0u || before);
+        if (seen) atomicAdd(pc.counts.c[4], 1u);
+    } else {
+        bool now = seen && !(nearSafe && occluded(lo, hi, depth));
+        pc.visible.v[i] = now || !seen ? 1u : 0u;
+        draw = now && !before;
+    }
+    if (!draw) return;
+    atomicAdd(pc.counts.c[5], 1u);
+    uint mask = facingMask(s);
+    uint quad = s.firstVertex / 4u;
+    uint solidQuads = 0u;
+    for (uint b = 0u; b < 7u; ++b) solidQuads += s.quads[b];
+    emitLayer(s, i, mask, 0u, quad);
+    emitLayer(s, i, mask, 1u, quad + solidQuads);
+}

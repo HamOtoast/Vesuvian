@@ -1,0 +1,17 @@
+#version 460
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D src;
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D dst;
+layout(push_constant) uniform Push { ivec2 srcSize; ivec2 dstSize; } pc;
+
+float fetch(ivec2 p) {
+    return all(lessThan(p, pc.srcSize)) ? texelFetch(src, p, 0).r : 0.0;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, pc.dstSize))) return;
+    ivec2 q = p * 2;
+    float d = max(max(fetch(q), fetch(q + ivec2(1, 0))), max(fetch(q + ivec2(0, 1)), fetch(q + ivec2(1, 1))));
+    imageStore(dst, p, vec4(d));
+}

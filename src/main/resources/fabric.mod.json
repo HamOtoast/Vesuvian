@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "vesuvian",
+  "version": "${version}",
+  "name": "Vesuvian",
+  "description": "Vulkan renderer for Minecraft",
+  "license": "All-Rights-Reserved",
+  "environment": "client",
+  "entrypoints": { "client": ["dev.vesuvian.Vesuvian"] },
+  "mixins": ["vesuvian.mixins.json"],
+  "accessWidener": "vesuvian.accesswidener",
+  "depends": { "fabricloader": ">=0.16.0", "minecraft": "1.21.11", "java": ">=21", "fabric-api": "*" },
+  "breaks": { "sodium": "*", "iris": "*" }
+}
