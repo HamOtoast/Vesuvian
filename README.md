@@ -1,6 +1,8 @@
 # Vesuvian
 Vesuvian is a Vulkan based Minecraft renderer. It comes with built-in shader support, and offers superior entity rendering. Disclaimer, I did use AI to help me code,
 
+**[Download](https://github.com/HamOtoast/Vesuvian/releases)** | **[Discord](https://discord.gg/txfvwTCgMx)** | **[Report a bug](https://github.com/HamOtoast/Vesuvian/issues)**
+
 > **Status: alpha.** Tested on one PC so far (Windows 11, AMD Radeon RX 6600). Bug reports from other GPUs, drivers and
 > operating systems are very welcome.
 
@@ -23,7 +25,8 @@ Vesuvian is a Vulkan based Minecraft renderer. It comes with built-in shader sup
 | `vesuvian-<version>.jar` | Normal play |
 | `vesuvian-<version>-debug.jar` | Testing: adds a **Debug** tab with an in-game benchmark, a system report (OS, CPU, RAM, GPU, driver, settings, mods), shader buffer dumps and a profiler. Reports are saved in `.minecraft/vesuvian-reports`. |
 
-When reporting a bug, please attach a system report or benchmark file from the debug edition and `logs/latest.log`.
+When reporting a bug (on [GitHub](https://github.com/HamOtoast/Vesuvian/issues) or the [Discord](https://discord.gg/txfvwTCgMx)), please attach a system
+report or benchmark file from the debug edition and `logs/latest.log`.
 
 ## Building
 Needs JDK 21 or newer and the [Vulkan SDK](https://vulkan.lunarg.com/) (for `glslc`).
